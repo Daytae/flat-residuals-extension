@@ -9,7 +9,6 @@ class Dynamics:
         """Return the derivative of the state x given the input u"""
         raise NotImplementedError
 
-
 class PlanarQuadDynamics(Dynamics):
     """Dynamics of the 2D quadrotor
     """
@@ -37,7 +36,6 @@ class PlanarQuadDynamics(Dynamics):
         ).T
         return x_dot, u_saturated
 
-
 class PlanarQuadDynamicsWithDrag(PlanarQuadDynamics):
     """Dynamics of the 2D quadrotor with drag (squared air speed)"""
 
@@ -57,3 +55,23 @@ class PlanarQuadDynamicsWithDrag(PlanarQuadDynamics):
         x_dot, u_saturated = super().dot_fn(x, u)    # nominal dynamics
         x_dot[:, 2:4] += self.drag(x)   # add drag
         return x_dot, u_saturated
+    
+class ExampleDynamicsSimple(Dynamics):
+    def __init__(self, u_max=100.0):
+        super().__init__()
+        self.u_max = torch.Tensor([u_max])
+
+    def dot_fn(self, x, u):
+        u_saturated = torch.clamp(u, -self.u_max, self.u_max)
+
+        '''
+            dot x_1 = x_2^2 + u
+            dot x_2 = u
+        '''
+        x_dot = torch.vstack([
+            x[:, 1]**2 + u_saturated[:, 0],
+            u_saturated[:, 0],
+        ]).T
+
+        return x_dot, u_saturated
+    

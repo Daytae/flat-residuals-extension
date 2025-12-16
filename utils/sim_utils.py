@@ -147,13 +147,15 @@ def simulate_closedloop(dynamics, num_samples, dt, Tf, x0, controller, obs_noise
 
 
 def sample_random_trajectories(
-    dynamics, num_samples, dt, Tf, x0_range, u_range, obs_noise_std=0.0, u_noise_std=0.0, seed=None
+    dynamics, num_samples, dt, Tf, x0_range, u_range, obs_noise_std=0.0, u_noise_std=0.0, seed=None, x_dim=6, u_dim=2
 ):
     """Sample initial states and control inputs to generate trajectories"""
     if seed is not None:
         torch.manual_seed(seed)
     num_steps = int(Tf / dt)
-    x0 = torch.rand(num_samples, 6) * (x0_range[1] - x0_range[0]) + x0_range[0]
-    us = torch.rand((num_samples, num_steps, 2)) * (u_range[1] - u_range[0]) + u_range[0]
+
+    # dim = 6 for quadcopter, dim = 2 (?) for example
+    x0 = torch.rand(num_samples, x_dim) * (x0_range[1] - x0_range[0]) + x0_range[0]
+    us = torch.rand((num_samples, num_steps, u_dim)) * (u_range[1] - u_range[0]) + u_range[0]
     xtraj, utraj = simulate_openloop(dynamics, dt, num_steps, x0, us, obs_noise_std, u_noise_std)
     return xtraj, utraj

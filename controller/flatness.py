@@ -240,6 +240,8 @@ class FlatExampleController(FlatnessController):
         if self.model is not None:
             with torch.no_grad():
                 zpert = self.model(z).numpy()
+                # DEBUG: Remove me:
+                zpert = np.zeros_like(z)
             ztilde = z - zpert
         else:
             ztilde = z
@@ -252,6 +254,7 @@ class FlatExampleController(FlatnessController):
         return x
 
     def z2u_model(self, z, v, return_out=False):
+        z = torch.Tensor(z).reshape(1, -1)
         EPS = 1e-6
         if self.model is not None:
             with torch.no_grad():
@@ -276,7 +279,20 @@ class FlatExampleController(FlatnessController):
         z[0] = x[0] - x[1]
         z[1] = np.square(x[1])
         return z
-
+    
+    def x2v(self, x, u):
+        """
+        Convert the state and control input to the flat control input v.
+        Args:
+            x: The current state of the system: [x1, x2]
+            u: The current control input
+        Returns:
+            The flat control inputv: [2*x2 * u]
+        """
+        v = np.zeros_like(u)
+        v[0] = 2 * x[2] * u
+        return v
+    
     def control(self, state):
         # For simplicity, we assume that we have perfect knowledge of the state in our observations
         # Compute flat input with PD correction

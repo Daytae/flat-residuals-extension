@@ -1,7 +1,7 @@
 import numpy as np
 import torch
 
-from controller.dynamics import PlanarQuadDynamicsWithDrag, PlanarQuadDynamics
+from controller.dynamics import PlanarQuadDynamicsWithDrag, PlanarQuadDynamics, ExampleDynamicsSimple
 import utils.sim_utils as sim_utils
 import learning.train as train
 from learning.models import FlatResidualModel
@@ -45,13 +45,45 @@ def train_models(exp_seed, quad_params, data_params, training_params):
     )
     torch.save(residual_model.state_dict(), f'models/residual_model_{exp_seed}.pth')
 
+def train_models_example(exp_seed, quad_params, data_params, training_params):
+    _ = torch.manual_seed(exp_seed)
 
-def load_model(model_path, training_params):
+    # to test: true_dynamics is same as nominal dynamics
+    true_dynamics = ExampleDynamicsSimple(**quad_params)
+    nominal_dynamics = ExampleDynamicsSimple(**quad_params)
+
+    x0_range = (data_params['x_min'], -data_params['x_min'])
+    x_samples, u_samples = sim_utils.sample_random_trajectories(
+        true_dynamics.dot_fn,
+        data_params['num_samples'],
+        data_params['dt'],
+        data_params['Tf'],
+        x0_range,
+        data_params['u_range'],
+        seed=exp_seed,
+        x_dim=2, # may be wrong
+        u_dim=1
+    )
+
+    residual_model = FlatResidualModel(hidden_dims=training_params['hidden_dims'], substate_dim=2, state_dim=2)
+    device = 'cuda:0' if torch.cuda.is_available() else 'cpu'
+    print(f"Using device: {device}")
+
+    residual_model = train.train_finite_difference(
+        x_samples, u_samples, data_params['dt'], nominal_dynamics.dot_fn, residual_model,
+        lr=training_params['learning_rate'],
+        epochs=training_params['num_epochs'],
+        batch_size=training_params['batch_size'],
+        device=device
+    )
+    torch.save(residual_model.state_dict(), f'models/residual_model_example_{exp_seed}.pth')
+
+
+def load_model(model_path, training_params, substate_dim=2, state_dim=6):
     hidden_dims = training_params['hidden_dims']
-    residual_model = FlatResidualModel(hidden_dims=hidden_dims)
+    residual_model = FlatResidualModel(hidden_dims=hidden_dims, substate_dim=substate_dim, state_dim=state_dim)
     residual_model.load_state_dict(torch.load(model_path))
     return residual_model
-
 
 def eval_open_loop(name, residual_model, quad_params, sim_params):
     true_dynamics = PlanarQuadDynamicsWithDrag(**quad_params)
@@ -115,6 +147,96 @@ def eval_open_loop(name, residual_model, quad_params, sim_params):
             x_traj
         )
 
+def eval_open_loop_example(name, residual_model, quad_params, sim_params, ref_dim=10, eight_dim=8):
+    true_dynamics = ExampleDynamicsSimple(**quad_params)
+    ctrl = flatness.FlatExampleController(
+        residual_model, torch.zeros((1, ref_dim)), None, None, sim_params['dt']
+    )
+
+    def fcl_sin(x, t):
+        zt = eval_utils._zt
+    def fcl_ellipse(x, t):
+        zt = eval_utils._zt_ellipse(
+            torch.tensor(t),
+            sim_params['ellipse_axes'][0],
+            sim_params['ellipse_axes'][1],
+            sim_params['ref_ang_vel']
+        )[:2]
+        
+        zt_prev = eval_utils._zt_ellipse(
+            torch.tensor(t-1),
+            sim_params['ellipse_axes'][0],
+            sim_params['ellipse_axes'][1],
+            sim_params['ref_ang_vel']
+        )[:2]
+
+        z = ctrl.x2z(zt, u=0.0) # converts [x1, x2] --> [z1, z2]
+
+        # v = \dot z_2[t]
+        dt = sim_params['dt']
+        v = (zt[1] - zt_prev[1]) / dt
+
+        ut = torch.tensor(ctrl.z2u_model(z, v)).reshape(-1, 1)
+        return true_dynamics.dot_fn(x, ut)[0]
+
+    def fcl_lem(x, t):
+        zt = eval_utils._zt_lemniscate(
+            torch.tensor(t),
+            sim_params['lemniscate_axes'][0],
+            sim_params['lemniscate_axes'][1],
+            sim_params['ref_ang_vel']
+        )[:2]
+
+        zt_prev = eval_utils._zt_lemniscate(
+            torch.tensor(t-1),
+            sim_params['lemniscate_axes'][0],
+            sim_params['lemniscate_axes'][1],
+            sim_params['ref_ang_vel']
+        )[:2]
+
+        z = ctrl.x2z(zt, u=0.0) # converts [x1, x2] --> [z1, z2]
+
+        # v = \dot z_2[t]
+        dt = sim_params['dt']
+        v = (zt[1] - zt_prev[1]) / dt
+
+        ut = torch.tensor(ctrl.z2u_model(z, v)).reshape(-1, 1)
+        return true_dynamics.dot_fn(x, ut)[0]
+
+    # Actual reference trajectories
+    ellipse_traj = generate_ellipse_reference(
+        sim_params['ellipse_axes'],
+        sim_params['dt'],
+        sim_params['Tref'],
+        sim_params['ref_ang_vel']
+    )[:, :2]
+
+    lemniscate_traj = generate_lemniscate_reference(
+        sim_params['lemniscate_axes'],
+        sim_params['dt'],
+        sim_params['Tref'],
+        sim_params['ref_ang_vel']
+    )[:, :2]
+
+    for ref_type, fcl, ref in [('ellipse', fcl_ellipse, ellipse_traj)]:
+    # ('ellipse', fcl_ellipse, ellipse_traj), ('lem', fcl_lem, lemniscate_traj)
+        x0 = ctrl.z2x_model(ref[:1], v=None)
+        x_traj = sim_utils.simulate_time_varying(
+            fcl,
+            sim_params['dt'],
+            int(sim_params['Tref']/sim_params['dt']),
+            torch.tensor(x0)
+        )
+        # Print the tracking error
+        tracking_error = torch.norm(ref[:, :2] - x_traj[:-1, 0, :2], dim=-1).mean()
+        print(f"Tracking error for {ref_type} trajectory with {name}: {tracking_error}")
+
+        # Save the trajectories
+        x_traj = x_traj.squeeze().detach().numpy()
+        np.save(
+            f'results/open-loop/x_traj_{ref_type}_{name}.npy',
+            x_traj
+        )
 
 def eval_closed_loop(seed, model_path, quad_params, training_params, sim_params):
     # Define the dynamics

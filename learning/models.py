@@ -5,9 +5,9 @@ import torch.nn as nn
 class FullResidualModel(nn.Module):
     """A fully connected neural network model for the residual 2d quad dynamics"""
 
-    def __init__(self, hidden_dims=[16], activation=nn.GELU):
+    def __init__(self, hidden_dims=[16], activation=nn.GELU, state_dim=6, control_dim=2):
         super(FullResidualModel, self).__init__()
-        state_dim, control_dim = 6, 2
+        # state_dim, control_dim = 6, 2
         layers = []
         dims = [state_dim + control_dim] + hidden_dims + [state_dim]
         for i in range(len(dims) - 1):
@@ -34,10 +34,10 @@ class FlatResidualModel(nn.Module):
     """A NN-parameterized flatness-preserving residual dynamics model.
     Can only accomodate disturbance as a function of position and velocity."""
 
-    def __init__(self, hidden_dims=[16], activation=nn.GELU):
+    def __init__(self, hidden_dims=[16], activation=nn.GELU, substate_dim=2, state_dim=6):
         super(FlatResidualModel, self).__init__()
-        self.substate_dim = 2
-        self.state_dim = 6
+        self.substate_dim = substate_dim
+        self.state_dim = state_dim
         num_substates = int(self.state_dim / self.substate_dim)
         self.subresiduals = nn.ModuleList()
         for i in range(num_substates):
